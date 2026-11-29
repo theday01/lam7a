@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lamha-engine"
+version = "0.1.0"
+description = "Local media ingest, transcription, captioning, and rendering engine for Lamha"
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.27.0",
+  "yt-dlp>=2025.1.0",
+]
+
+[project.optional-dependencies]
+# Free, fully-local transcription for development. PyAV 19 removed the
+# metadata_errors argument that faster-whisper 1.2.1 still passes, so keep av<19.
+local-asr = [
+  "faster-whisper>=1.2.1",
+  "av>=18,<19",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lamha_engine*"]

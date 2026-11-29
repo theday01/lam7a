@@ -1,0 +1,21 @@
+name = "lamha-license-service"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lamha-license-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "."
+
+[vars]
+ENVIRONMENT = "development"
+
+# Secrets (set via `wrangler secret put`):
+#   HMAC_SECRET     — shared with the PHP backend proxy to sign/verify requests
+#   ADMIN_TOKEN     — bearer token for /admin/* endpoints
+
+[env.production]
+name = "lamha-license-service-prod"
+vars = { ENVIRONMENT = "production" }

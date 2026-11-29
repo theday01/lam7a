@@ -1,0 +1,84 @@
+{
+  "name": "lamha-desktop",
+  "version": "0.1.0",
+  "description": "Lamha (لمحة) — Native Windows desktop app for Arabic-speaking podcasters",
+  "private": true,
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev:renderer": "vite",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "npm run build:renderer && npm run build:electron",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "start": "npm run build && node scripts/launch-electron.mjs",
+    "smoke-test": "npm run build && node scripts/launch-electron.mjs --smoke-test",
+    "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5273 && tsc -p tsconfig.electron.json && node scripts/launch-electron.mjs --dev\"",
+    "dist:dir": "npm run build && electron-builder --dir",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "electron": "^35.2.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "wait-on": "^8.0.3"
+  },
+  "build": {
+    "appId": "app.lamha.desktop",
+    "productName": "Lamha",
+    "copyright": "Copyright © 2025 Lamha",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "ar",
+        "en",
+        "fr"
+      ],
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lamha"
+    },
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "engine-dist/",
+        "to": "engine/",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "publish": null
+  }
+}
