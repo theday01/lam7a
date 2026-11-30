@@ -25,6 +25,45 @@ export interface EngineError extends Error {
   messageFr?: string;
 }
 
+function venvPython(baseDir: string): string {
+  return path.join(
+    baseDir,
+    '.venv-asr',
+    process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+  );
+}
+
+/**
+ * Locate a Python environment that has a local ASR engine installed
+ * (faster-whisper / openai-whisper). When one exists the app transcribes
+ * offline and never needs an OpenAI key — which is the whole point for the
+ * developer's own machine.
+ *
+ * Order: LAMHA_PYTHON → repo `.venv-asr` → portable `.venv-asr` next to the
+ * executable → `.venv-asr` shipped inside resources/engine.
+ */
+export function findLocalAsrPython(repoRoot: string, isPackaged: boolean): string | null {
+  const candidates: Array<string | undefined> = [
+    process.env.LAMHA_PYTHON,
+    venvPython(repoRoot),
+  ];
+  if (isPackaged) {
+    candidates.push(venvPython(path.join(process.resourcesPath, 'engine')));
+    candidates.push(venvPython(path.dirname(process.execPath)));
+  }
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export function hasLocalAsrEngine(isPackaged: boolean): boolean {
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  return findLocalAsrPython(repoRoot, isPackaged) !== null;
+}
+
 function resolveEngineInvocation(isPackaged: boolean): {
   command: string;
   baseArgs: string[];
@@ -32,6 +71,21 @@ function resolveEngineInvocation(isPackaged: boolean): {
 } {
   if (isPackaged) {
     const engineDir = path.join(process.resourcesPath, 'engine');
+    const localPython = findLocalAsrPython(path.resolve(__dirname, '..', '..'), true);
+    if (localPython) {
+      // Portable offline mode: a bundled/side-loaded ASR environment wins over
+      // the engine EXE so the app keeps working with no API key.
+      return {
+        command: localPython,
+        baseArgs: ['-m', 'lamha_engine.cli'],
+        env: {
+          ...process.env,
+          PYTHONPATH: engineDir,
+          PYTHONIOENCODING: 'utf-8',
+          LAMHA_FFMPEG_DIR: engineDir,
+        },
+      };
+    }
     const exe = path.join(engineDir, 'lamha-engine.exe');
     return {
       command: exe,
@@ -41,14 +95,7 @@ function resolveEngineInvocation(isPackaged: boolean): {
   }
   const repoRoot = path.resolve(__dirname, '..', '..');
   const engineDir = path.join(repoRoot, 'engine');
-  // Development-only local ASR environment. It lets the developer run the
-  // pipeline for free (no OpenAI key); it is never shipped in the packaged app.
-  const localVenvPython = path.join(
-    repoRoot,
-    '.venv-asr',
-    process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
-  );
-  const python = process.env.LAMHA_PYTHON || (fs.existsSync(localVenvPython) ? localVenvPython : 'python');
+  const python = findLocalAsrPython(repoRoot, false) ?? 'python';
   const devBinDir = path.join(repoRoot, 'engine-dist');
   const devFfmpegDir =
     process.env.LAMHA_FFMPEG_DIR ||
@@ -174,6 +221,9 @@ export async function runFullLocalPipeline(params: {
   ];
 
   if (!params.openaiApiKey) {
+    // No key stored → transcribe fully offline with the local ASR engine.
+    // This is the default on the developer's machine and on any build that
+    // ships a local ASR environment, so a key is never requested.
     analyzeArgs.push('--proxy-url', 'local://offline', '--local-offline');
   }
 

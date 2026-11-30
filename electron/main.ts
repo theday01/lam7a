@@ -14,6 +14,7 @@ import {
   saveOpenAiKey,
 } from './services/openaiKey.js';
 import {
+  hasLocalAsrEngine,
   rerenderSingleClip,
   runFullLocalPipeline,
   zipClipsArchive,
@@ -153,11 +154,6 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('lamha:get-app-info', () => {
     const apiKey = loadOpenAiKey(userDataPath);
-    const devVenvPython = path.join(
-      app.getAppPath(),
-      '.venv-asr',
-      process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
-    );
     return {
       name: 'Lamha',
       version: app.getVersion(),
@@ -168,7 +164,7 @@ function registerIpcHandlers(): void {
       logPath: appLogger?.getLogPath() ?? '',
       hasOpenaiApiKey: Boolean(apiKey),
       openaiKeyHint: apiKey ? maskOpenAiKey(apiKey) : '',
-      localAsrAvailable: !app.isPackaged && fs.existsSync(devVenvPython),
+      localAsrAvailable: hasLocalAsrEngine(app.isPackaged),
       crashReportingOptIn: localDb?.getSetting('crash_reporting_opt_in') === 'true',
     };
   });

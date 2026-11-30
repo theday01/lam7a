@@ -186,7 +186,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       captionEditorHint:
         'التعديل المتاح يقتصر على تصحيح نص الترجمة ثم إعادة تصيير هذا المقطع محلياً.',
       rerenderClipButton: 'حفظ وإعادة التصدير',
-      rerenderSavedNote: 'تم تسجيل طلب إعادة التصيير للمقطع (محاكاة في المرحلة 0).',
+      rerenderSavedNote: 'تم إعادة تصيير المقطع بالنص المصحّح.',
       saveClipButton: 'تحميل المقطع',
       zipAllButton: 'تحميل الكل (ZIP)',
       newEpisodeButton: 'معالجة حلقة جديدة',
@@ -207,12 +207,12 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       apiKeyPlaceholder: 'sk-...',
       apiKeyHint: 'يُشفَّر المفتاح ويُحفظ على جهازك فقط، ولا يُرسل إلى المطوّر ولا يُخزَّن في قاعدة البيانات.',
       apiKeyActive: 'مفتاح OpenAI محفوظ وجاهز للاستخدام',
-      keyMissing: 'لم يُضف مفتاح OpenAI بعد',
+      keyMissing: 'لم يُضف مفتاح OpenAI (غير مطلوب عندما يكون المحرك المحلي متوفراً)',
       localModeNotice:
-        'وضع التطوير: التفريغ النصي المحلي مفعّل على هذا الجهاز، لذلك يمكنك إنشاء الفيديوهات دون مفتاح OpenAI ودون أي تكلفة.',
+        'المحرك المحلي مفعّل على هذا الجهاز: يتم التفريغ النصي واختيار المقاطع محلياً بالكامل، دون مفتاح OpenAI ودون أي تكلفة.',
       modeTitle: 'طريقة التفريغ النصي',
       costNote:
-        'لمحة مجانية بالكامل، لكن التفريغ واختيار المقاطع يعملان عبر حسابك في OpenAI. تُدفع التكلفة مباشرة من رصيدك هناك (تقريباً 0.006$ لكل دقيقة تفريغ، وتكلفة ضئيلة جداً لاختيار المقاطع). بدون مفتاح لن يبدأ التفريغ النصي.',
+        'لمحة تعمل محلياً بالكامل. عند وجود محرك التفريغ المحلي لا تحتاج إلى أي مفتاح ولا يخرج أي صوت من جهازك. المفتاح اختياري فقط إن أردت استخدام Whisper السحابي من حسابك الخاص.',
       getKeyButton: 'احصل على مفتاح من OpenAI',
       invalidKeyError: 'صيغة المفتاح غير صحيحة. يجب أن يبدأ بـ sk- ويكون كاملاً دون مسافات.',
       saveFailedError: 'تعذر حفظ المفتاح على هذا الجهاز.',
@@ -319,7 +319,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       captionEditorHint:
         'Editing is scoped to fixing caption text and re-rendering this clip locally.',
       rerenderClipButton: 'Save & Re-export',
-      rerenderSavedNote: 'Local clip re-render queued (Phase 0 UI preview).',
+      rerenderSavedNote: 'Clip re-rendered with the corrected text.',
       saveClipButton: 'Download Clip',
       zipAllButton: 'Download All (ZIP)',
       newEpisodeButton: 'Process Another Episode',
@@ -340,12 +340,12 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       apiKeyPlaceholder: 'sk-...',
       apiKeyHint: 'The key is encrypted and stored on this device only. It is never sent to the developer or saved in the database.',
       apiKeyActive: 'OpenAI key saved and ready',
-      keyMissing: 'No OpenAI key added yet',
+      keyMissing: 'No OpenAI key added (not required when the local engine is available)',
       localModeNotice:
-        'Developer mode: local transcription is enabled on this machine, so you can create videos without an OpenAI key and at no cost.',
+        'The local engine is enabled on this machine: transcription and clip selection run entirely offline, with no OpenAI key and no cost.',
       modeTitle: 'Transcription mode',
       costNote:
-        'Lamha is completely free, but transcription and clip selection run on your own OpenAI account. You pay OpenAI directly (about $0.006 per minute of audio, plus a tiny clip-selection cost). Transcription cannot start without a key.',
+        'Lamha runs fully locally. With the local transcription engine installed you need no key at all, and no audio leaves your device. A key is optional and only used for cloud Whisper on your own account.',
       getKeyButton: 'Get a key from OpenAI',
       invalidKeyError: 'Invalid key format. It must start with sk- and contain no spaces.',
       saveFailedError: 'Could not save the key on this device.',
@@ -452,7 +452,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       captionEditorHint:
         'Seule la correction du texte des sous-titres et le rendu local de cet extrait sont disponibles.',
       rerenderClipButton: 'Enregistrer et ré-exporter',
-      rerenderSavedNote: 'Re-rendu local enregistré (aperçu UI phase 0).',
+      rerenderSavedNote: "Extrait ré-exporté avec le texte corrigé.",
       saveClipButton: 'Télécharger cet extrait',
       zipAllButton: 'Tout télécharger (ZIP)',
       newEpisodeButton: 'Traiter un autre épisode',
@@ -473,12 +473,12 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       apiKeyPlaceholder: 'sk-...',
       apiKeyHint: "La clé est chiffrée et stockée uniquement sur cet appareil. Elle n'est jamais envoyée au développeur ni enregistrée dans la base de données.",
       apiKeyActive: 'Clé OpenAI enregistrée et prête',
-      keyMissing: 'Aucune clé OpenAI ajoutée',
+      keyMissing: "Aucune clé OpenAI (inutile quand le moteur local est disponible)",
       localModeNotice:
-        "Mode développeur : la transcription locale est activée sur cette machine, vous pouvez donc créer des vidéos sans clé OpenAI et sans frais.",
+        "Le moteur local est activé sur cette machine : la transcription et la sélection se font entièrement hors ligne, sans clé OpenAI et sans frais.",
       modeTitle: 'Mode de transcription',
       costNote:
-        "Lamha est entièrement gratuit, mais la transcription et la sélection des extraits utilisent votre propre compte OpenAI. Vous payez OpenAI directement (environ 0,006 $ par minute d'audio, plus un coût minime de sélection). La transcription ne peut pas démarrer sans clé.",
+        "Lamha fonctionne entièrement en local. Avec le moteur de transcription local, aucune clé n'est nécessaire et aucun audio ne quitte l'appareil. La clé est facultative et ne sert qu'à Whisper cloud sur votre propre compte.",
       getKeyButton: 'Obtenir une clé OpenAI',
       invalidKeyError: 'Format de clé invalide. Elle doit commencer par sk- et ne contenir aucun espace.',
       saveFailedError: "Impossible d'enregistrer la clé sur cet appareil.",

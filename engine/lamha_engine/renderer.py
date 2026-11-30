@@ -29,7 +29,11 @@ CRF = "19"
 PRESET = "medium"
 AUDIO_BITRATE = "192k"
 AUDIO_RATE = "48000"
-MAX_OUTPUT_FPS = 60.0
+MAX_OUTPUT_FPS = 30.0
+# Small canvas used for the blurred backdrop: blurring at 1/4 resolution and
+# upscaling is visually identical and several times faster than blurring 1080p.
+BACKDROP_WIDTH = 270
+BACKDROP_HEIGHT = 480
 LOUDNESS_I = "-14"    # EBU R128 integrated loudness (platform standard)
 LOUDNESS_TP = "-1.5"  # true-peak ceiling
 LOUDNESS_LRA = "11"   # loudness range
@@ -102,46 +106,36 @@ def _probe_streams(path: Path, ffprobe: str) -> tuple[int | None, int | None, fl
     return width, height, fps
 
 
-def _even(value: float) -> int:
-    """Round down to the nearest even positive integer (yuv420p requirement)."""
-    return max(2, int(value) // 2 * 2)
-
-
-def _build_crop_filter(
-    src_width: int | None,
-    src_height: int | None,
+def _build_vertical_chain(
+    subtitle_filter: str,
     *,
     out_width: int = OUTPUT_WIDTH,
     out_height: int = OUTPUT_HEIGHT,
+    target_fps: int | None = None,
 ) -> str:
-    """Generate a centred 9:16 crop + scale chain for the source frame."""
-    if not src_width or not src_height or src_width <= 0 or src_height <= 0:
-        # Expression based fallback; crop stays centred.
-        ratio = out_width / out_height
-        return (
-            f"crop=w='trunc(min(iw,ih*{ratio:.6f})/2)*2':"
-            f"h='trunc(min(ih,iw/{ratio:.6f})/2)*2':"
-            f"x='(iw-ow)/2':y='(ih-oh)/2',"
-            f"scale={out_width}:{out_height}:flags=lanczos,setsar=1"
-        )
+    """Build the 9:16 filter graph: blurred backdrop + fitted, uncropped video.
 
-    target_ar = out_width / out_height
-    src_ar = src_width / src_height
-    if src_ar > target_ar:
-        # Wider than 9:16 → keep full height, crop the sides evenly.
-        crop_h = _even(src_height)
-        crop_w = _even(crop_h * target_ar)
-    else:
-        # Taller or equal → keep full width, crop top/bottom evenly.
-        crop_w = _even(src_width)
-        crop_h = _even(crop_w / target_ar)
-    crop_w = min(crop_w, _even(src_width))
-    crop_h = min(crop_h, _even(src_height))
-    x = max(0, (src_width - crop_w) // 2)
-    y = max(0, (src_height - crop_h) // 2)
+    The previous version centre-cropped the source, which throws the speaker out
+    of frame on almost every podcast (16:9 or wider). Here the full frame is
+    scaled to fit inside 1080×1920 and centred over a blurred copy that fills
+    the rest, so nothing is ever cut, whatever the source aspect ratio.
+    """
+    fps_clause = f",fps={int(target_fps)}:round=near" if target_fps else ""
     return (
-        f"crop={crop_w}:{crop_h}:{x}:{y},"
-        f"scale={out_width}:{out_height}:flags=lanczos,setsar=1"
+        "[0:v]split=2[bg][fg];"
+        f"[bg]scale={BACKDROP_WIDTH}:{BACKDROP_HEIGHT}:"
+        "force_original_aspect_ratio=increase,"
+        f"crop={BACKDROP_WIDTH}:{BACKDROP_HEIGHT},"
+        "gblur=sigma=14:steps=2,"
+        # Slightly darkened and desaturated so the white captions always keep
+        # their contrast, whatever the source colours are.
+        "eq=brightness=-0.10:saturation=0.85,"
+        f"scale={out_width}:{out_height}:flags=bicubic,setsar=1[bgb];"
+        f"[fg]scale={out_width}:{out_height}:"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+        "setsar=1[fgs];"
+        "[bgb][fgs]overlay=(W-w)/2:(H-h)/2,"
+        f"{subtitle_filter}{fps_clause}[vout]"
     )
 
 
@@ -277,9 +271,9 @@ def render_clip(
     if font_name:
         _rewrite_style_font(ass_file.path, font_name)
 
-    crop_filter = _build_crop_filter(src_width, src_height)
     subtitle_filter = _build_subtitle_filter(ass_file.path, fonts_dir)
-    vf_chain = f"{crop_filter},{subtitle_filter}"
+    target_fps = int(MAX_OUTPUT_FPS) if src_fps and src_fps > MAX_OUTPUT_FPS else None
+    filter_graph = _build_vertical_chain(subtitle_filter, target_fps=target_fps)
 
     # 2. Measure loudness for an accurate second pass (audio only → fast)
     emit("render", 20, f"Measuring loudness for clip {clip_id}")
@@ -287,9 +281,6 @@ def render_clip(
         resolved.ffmpeg, source_path, clip.start, duration
     )
     audio_filter = _loudnorm_filter(measurement)
-
-    if src_fps and src_fps > MAX_OUTPUT_FPS:
-        vf_chain = f"{vf_chain},fps={int(MAX_OUTPUT_FPS)}"
 
     emit("render", 35, f"Encoding clip {clip_id} ({duration:.1f}s)")
     ffmpeg_args = [
@@ -300,11 +291,11 @@ def render_clip(
         "-ss", str(round(clip.start, 3)),
         "-t", str(duration),
         "-i", str(source_path),
-        "-map", "0:v:0",
+        "-filter_complex", filter_graph,
+        "-map", "[vout]",
         "-map", "0:a:0",
         "-sn",
         "-dn",
-        "-vf", vf_chain,
         "-af", audio_filter,
         "-c:v", VIDEO_CODEC,
         "-crf", CRF,

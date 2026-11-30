@@ -61,17 +61,19 @@ def missing_engine_error() -> PipelineError:
         return PipelineError(
             code="TRANSCRIPTION_ENGINE_MISSING",
             message_en=(
-                "Add your own OpenAI API key in Settings to enable transcription. "
-                "Lamha is free; the key is billed by your own OpenAI account."
+                "No local transcription engine is available in this build. Install "
+                "the local ASR package (faster-whisper) or add your own OpenAI API key "
+                "in Settings — the key is billed by your own OpenAI account."
             ),
             message_ar=(
-                "أضف مفتاح OpenAI الخاص بك من الإعدادات لتفعيل التفريغ النصي. "
-                "لمحة مجانية، والمفتاح تُدفع تكلفته من حسابك في OpenAI."
+                "لا يوجد محرك تفريغ محلي في هذه النسخة. ثبّت faster-whisper داخل "
+                "بيئة .venv-asr بجانب التطبيق، أو أضف مفتاح OpenAI الخاص بك من "
+                "الإعدادات."
             ),
             message_fr=(
-                "Ajoutez votre propre clé OpenAI dans les réglages pour activer la "
-                "transcription. Lamha est gratuit ; la clé est facturée par votre "
-                "compte OpenAI."
+                "Aucun moteur de transcription local n'est disponible dans cette "
+                "version. Installez faster-whisper dans .venv-asr, ou ajoutez votre "
+                "propre clé OpenAI dans les réglages."
             ),
         )
     return PipelineError(
@@ -98,6 +100,52 @@ def _model_size(requested: str | None) -> str:
     return (requested or os.environ.get("LAMHA_ASR_MODEL") or DEFAULT_MODEL_SIZE).strip()
 
 
+# Decoding knobs tuned for Arabic podcast speech on CPU. Whisper's defaults
+# favour speed; these reduce skipped/misheard words and repeated phrases.
+_DECODE_OPTIONS: dict = {
+    "beam_size": 5,
+    "best_of": 5,
+    "temperature": 0.0,
+    "patience": 1.0,
+    "condition_on_previous_text": False,
+    "no_speech_threshold": 0.6,
+    "compression_ratio_threshold": 2.4,
+    "log_prob_threshold": -1.0,
+    "repetition_penalty": 1.05,
+    "hallucination_silence_threshold": 2.0,
+}
+
+_ZERO_WIDTH = "\u200b\u200c\u200d\u200e\u200f\ufeff"
+
+
+def _clean_token(raw: str) -> str:
+    """Normalise one ASR token without changing the spoken word."""
+    token = (raw or "").replace("\u00a0", " ").strip(_ZERO_WIDTH + " \t\r\n")
+    return " ".join(token.split())
+
+
+def _normalise_words(words: list[WordTimestamp]) -> list[WordTimestamp]:
+    """Keep word timestamps monotonic and drop empty/duplicate fragments."""
+    cleaned: list[WordTimestamp] = []
+    for word in words:
+        token = _clean_token(word.word)
+        if not token:
+            continue
+        start = max(0.0, round(float(word.start), 3))
+        end = round(max(start, float(word.end)), 3)
+        if cleaned:
+            if end <= cleaned[-1].start:
+                continue
+            if start < cleaned[-1].end - 0.02:
+                start = cleaned[-1].end
+            if end <= start:
+                end = round(start + 0.08, 3)
+        cleaned.append(
+            WordTimestamp(word=token, start=start, end=end, confidence=word.confidence)
+        )
+    return cleaned
+
+
 def _transcribe_faster_whisper(
     wav_path: Path,
     *,
@@ -115,22 +163,30 @@ def _transcribe_faster_whisper(
         model = WhisperModel(model_size, **model_kwargs)
 
     total = max(0.1, _wav_duration(wav_path))
-    segments, _info = model.transcribe(
-        str(wav_path),
-        language="ar",
-        beam_size=5,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 300},
-        word_timestamps=True,
-        condition_on_previous_text=False,
-        initial_prompt=DIALECT_PROMPTS.get(dialect, DIALECT_PROMPTS["msa"]),
-    )
+    prompt = DIALECT_PROMPTS.get(dialect, DIALECT_PROMPTS["msa"])
+    transcribe_kwargs: dict = {
+        "language": "ar",
+        "vad_filter": True,
+        # speech_pad keeps the first/last word of a phrase from being clipped
+        # by the voice-activity detector.
+        "vad_parameters": {"min_silence_duration_ms": 300, "speech_pad_ms": 250},
+        "word_timestamps": True,
+        "initial_prompt": prompt,
+        **_DECODE_OPTIONS,
+    }
+    try:
+        segments, _info = model.transcribe(str(wav_path), **transcribe_kwargs)
+    except TypeError:
+        # Older faster-whisper builds reject newer keyword arguments.
+        for key in ("hallucination_silence_threshold", "patience", "best_of"):
+            transcribe_kwargs.pop(key, None)
+        segments, _info = model.transcribe(str(wav_path), **transcribe_kwargs)
 
     words: list[WordTimestamp] = []
     for segment in segments:
         seg_words = getattr(segment, "words", None) or []
         for item in seg_words:
-            token = (item.word or "").strip()
+            token = _clean_token(item.word or "")
             if not token:
                 continue
             words.append(
@@ -147,7 +203,7 @@ def _transcribe_faster_whisper(
                 min(94, 15 + int((float(segment.end) / total) * 75)),
                 f"Local transcription: {float(segment.end):.0f}s / {total:.0f}s",
             )
-    return words
+    return _normalise_words(words)
 
 
 def _transcribe_openai_whisper(
@@ -168,13 +224,15 @@ def _transcribe_openai_whisper(
         initial_prompt=DIALECT_PROMPTS.get(dialect, DIALECT_PROMPTS["msa"]),
         fp16=False,
         verbose=False,
+        temperature=0.0,
+        beam_size=5,
         condition_on_previous_text=False,
     )
 
     words: list[WordTimestamp] = []
     for segment in result.get("segments", []):
         for item in segment.get("words", []) or []:
-            token = str(item.get("word") or "").strip()
+            token = _clean_token(str(item.get("word") or ""))
             if not token:
                 continue
             start = float(item.get("start", 0.0))
@@ -187,7 +245,7 @@ def _transcribe_openai_whisper(
                     confidence=1.0,
                 )
             )
-    return words
+    return _normalise_words(words)
 
 
 def transcribe_wav_local(

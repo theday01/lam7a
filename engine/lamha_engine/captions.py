@@ -2,11 +2,13 @@
 
 Design notes
 ------------
-* libass (bundled with FFmpeg) performs Arabic shaping and bidirectional
-  reordering through HarfBuzz + FriBidi. Text therefore has to be written in
-  **logical** order — pre-shaping with ``arabic_reshaper``/``python-bidi`` and
-  manually reversing words double-processes the text and produces broken,
-  letter-disconnected output.
+* The bundled FFmpeg/libass shapes Arabic letters (HarfBuzz) but does **not**
+  reorder bidirectional runs: a logical-order line is drawn left-to-right.
+  Verified by rendering the same line in logical and pre-reversed order and
+  comparing where the first word lands.
+* Caption lines are therefore mirrored token-by-token (see ``_mirror_for_rtl``)
+  so the first spoken word appears on the right. Letter order inside each word
+  is never touched — libass does the joining/shaping itself.
 * Captions are grouped into short lines (2–5 words, punctuation aware) that
   stay inside the platform safe area, with the spoken word highlighted.
 * An optional headline (the clip hook) is burned at the top of the frame so the
@@ -53,6 +55,14 @@ ARABIC_RANGE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEF
 # Characters that end a thought; a caption line should break after them.
 _SOFT_BREAK_CHARS = (".", "!", "?", "؟", "…", "؛", ":", "،", ",")
 _TRAILING_WRAPPERS = "\"'”’»)]}"
+
+# Punctuation that must stick to the preceding word (no space before it).
+_LEADING_PUNCT = "،؛؟!:.,…»«)]}\"'”’"
+
+# libass shapes Arabic letters correctly but this FFmpeg build performs no
+# bidi reordering: a logical-order line is drawn left-to-right (verified by
+# rendering the same line reversed and comparing where the first word lands).
+# Caption tokens are therefore mirrored for display — see _mirror_for_rtl.
 
 
 def _has_arabic(token: str) -> bool:
@@ -109,6 +119,41 @@ class WordGroup(NamedTuple):
     words: list[WordTimestamp]
     group_start: float
     group_end: float
+
+
+def _merge_punctuation(tokens: list[str]) -> list[str]:
+    """Attach stray punctuation tokens to the word they belong to.
+
+    Whisper returns Arabic punctuation as its own token, so a naive join turns
+    "مزيان؟" into "مزيان ؟" — visibly wrong in a burned caption.
+    """
+    merged: list[str] = []
+    for raw in tokens:
+        token = raw.strip()
+        if not token:
+            continue
+        if merged and token[0] in _LEADING_PUNCT:
+            merged[-1] += token
+        else:
+            merged.append(token)
+    return merged
+
+
+def _mirror_for_rtl(tokens: list[str]) -> list[str]:
+    """Order tokens for the visual line (this libass build has no bidi).
+
+    Reversing the token order makes the first spoken word appear on the right,
+    so the line reads correctly right-to-left. Lines with no Arabic at all are
+    left in natural left-to-right order.
+    """
+    if any(_has_arabic(token) for token in tokens):
+        return list(reversed(tokens))
+    return list(tokens)
+
+
+def _join_tokens(tokens: list[str]) -> str:
+    """Join tokens for length measurement / plain rendering."""
+    return " ".join(token for token in tokens if token)
 
 
 def _is_connector(token: str) -> bool:
@@ -183,25 +228,30 @@ def _group_words(words: list[WordTimestamp]) -> list[WordGroup]:
     return groups
 
 
+def _render_headline_line(tokens: list[str]) -> str:
+    """Render one visual headline line (mirrored when Arabic)."""
+    merged = _merge_punctuation(tokens)
+    return _escape_ass(_join_tokens(_mirror_for_rtl(merged)))
+
+
 def _wrap_headline(text: str) -> str:
     """Wrap a headline into two balanced lines (no orphan word)."""
-    words = text.split()
+    words = [w.strip() for w in text.split() if w.strip()]
     if not words:
         return ""
-    # FFmpeg's libass build here does not apply bidi; reverse words for RTL.
-    if any(_has_arabic(word) for word in words):
-        words = list(reversed(words))
 
-    if len(" ".join(words)) <= HEADLINE_MAX_CHARS or len(words) == 1:
-        return _escape_ass(" ".join(words))
+    if len(_join_tokens(_merge_punctuation(words))) <= HEADLINE_MAX_CHARS or len(words) == 1:
+        return _render_headline_line(words)
 
-    best: tuple[int, str, str] | None = None
+    best: tuple[int, list[str], list[str]] | None = None
     for split in range(1, len(words)):
-        first = " ".join(words[:split])
-        second = " ".join(words[split:])
-        if len(first) > HEADLINE_MAX_CHARS or len(second) > HEADLINE_MAX_CHARS:
+        first = _merge_punctuation(words[:split])
+        second = _merge_punctuation(words[split:])
+        if len(_join_tokens(first)) > HEADLINE_MAX_CHARS:
             continue
-        score = max(len(first), len(second))
+        if len(_join_tokens(second)) > HEADLINE_MAX_CHARS:
+            continue
+        score = max(len(_join_tokens(first)), len(_join_tokens(second)))
         if best is None or score < best[0]:
             best = (score, first, second)
 
@@ -214,9 +264,12 @@ def _wrap_headline(text: str) -> str:
                 break
             kept.append(word)
             used += len(word) + 1
-        return _escape_ass(" ".join(kept).rstrip("،,") + "…")
+        if not kept:
+            return ""
+        kept[-1] = kept[-1].rstrip("،,") + "…"
+        return _render_headline_line(kept)
 
-    return "\\N".join(_escape_ass(line) for line in (best[1], best[2]))
+    return "\\N".join(_render_headline_line(line) for line in (best[1], best[2]))
 
 
 @dataclass(frozen=True)
@@ -246,20 +299,36 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 def _line_text(group: list[WordTimestamp], active_index: int) -> str:
-    parts: list[str] = []
+    """Build one caption line with the spoken word highlighted.
+
+    Punctuation is glued to its word, then the token order is mirrored so the
+    line reads right-to-left in this bidi-less libass build. The highlight tag
+    travels with its own word, so the active word always stays highlighted in
+    the right place.
+    """
+    tokens: list[tuple[str, bool]] = []
     for idx, word in enumerate(group):
         token = _escape_ass(_shape_arabic(word.word.strip()))
         if not token:
             continue
-        if idx == active_index:
+        is_active = idx == active_index
+        if tokens and token[0] in _LEADING_PUNCT:
+            previous_token, previous_active = tokens[-1]
+            tokens[-1] = (previous_token + token, previous_active or is_active)
+            continue
+        tokens.append((token, is_active))
+    if not tokens:
+        return ""
+
+    if any(_has_arabic(token) for token, _ in tokens):
+        tokens.reverse()
+
+    parts: list[str] = []
+    for token, is_active in tokens:
+        if is_active:
             parts.append(f"{_color_tag(HIGHLIGHT_COLOR)}{token}{_reset_tag()}")
         else:
             parts.append(token)
-    # FFmpeg's libass build here does not apply bidi, so Arabic runs render
-    # left-to-right. Reversing the word order restores the correct RTL visual
-    # order while keeping each word's letters in logical order (shaping).
-    if parts and any(_has_arabic(part) for part in parts):
-        parts.reverse()
     return " ".join(parts)
 
 
@@ -318,8 +387,13 @@ def build_ass_subtitles(
 
     for g_idx, group in enumerate(groups):
         next_group_start = groups[g_idx + 1].group_start if g_idx + 1 < len(groups) else None
+        # No event may run past the moment the next line appears: overlapping
+        # dialogue events would stack two caption lines on top of each other.
+        hard_end = (
+            next_group_start if next_group_start is not None else duration
+        )
         line_hold_end = (
-            min(duration, next_group_start)
+            hard_end
             if next_group_start is not None
             else min(duration, group.group_end + 0.45)
         )
@@ -328,19 +402,18 @@ def build_ass_subtitles(
 
         for w_idx, active_word in enumerate(group.words):
             ev_start = max(0.0, active_word.start)
+            if next_group_start is not None and ev_start >= next_group_start:
+                break
             if w_idx + 1 < len(group.words):
                 ev_end = group.words[w_idx + 1].start
             else:
                 ev_end = max(line_hold_end, active_word.end)
 
-            # Guarantee a visible minimum without overlapping the next word.
+            ev_end = min(ev_end, hard_end)
             if ev_end - ev_start < 0.10:
-                ev_end = min(
-                    duration if duration > 0 else ev_start + 0.1,
-                    max(ev_end, ev_start + 0.10),
-                )
+                ev_end = min(hard_end, ev_start + 0.12)
             if ev_end <= ev_start:
-                ev_end = ev_start + 0.10
+                ev_end = ev_start + 0.08
 
             events.append(
                 f"Dialogue: 0,{_ass_timestamp(ev_start)},{_ass_timestamp(ev_end)},"
