@@ -188,6 +188,9 @@ def _wrap_headline(text: str) -> str:
     words = text.split()
     if not words:
         return ""
+    # FFmpeg's libass build here does not apply bidi; reverse words for RTL.
+    if any(_has_arabic(word) for word in words):
+        words = list(reversed(words))
 
     if len(" ".join(words)) <= HEADLINE_MAX_CHARS or len(words) == 1:
         return _escape_ass(" ".join(words))
@@ -252,7 +255,11 @@ def _line_text(group: list[WordTimestamp], active_index: int) -> str:
             parts.append(f"{_color_tag(HIGHLIGHT_COLOR)}{token}{_reset_tag()}")
         else:
             parts.append(token)
-    # libass applies bidi itself; words stay in logical order.
+    # FFmpeg's libass build here does not apply bidi, so Arabic runs render
+    # left-to-right. Reversing the word order restores the correct RTL visual
+    # order while keeping each word's letters in logical order (shaping).
+    if parts and any(_has_arabic(part) for part in parts):
+        parts.reverse()
     return " ".join(parts)
 
 
